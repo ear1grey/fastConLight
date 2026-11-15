@@ -57,8 +57,8 @@ def _color_modes(device_type: int) -> set[ColorMode]:
 
 
 def _level(brightness: int) -> int:
-    """Map Home Assistant brightness 1-255 to the protocol's 1-127."""
-    return max(1, round(brightness * 127 / 255))
+    """Map Home Assistant brightness 1-255 to the protocol's 5-127 (the app's minimum is 5)."""
+    return max(5, round(brightness * 127 / 255))
 
 
 async def async_setup_entry(
@@ -158,9 +158,10 @@ class _FastconLightBase(LightEntity, RestoreEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on, optionally changing brightness, colour, white or effect.
 
-        A colour or white command ends a running effect, so `effect: off` sends
-        the last colour or white; plain on (or a new brightness) keeps it
-        running, as the lights do.
+        Plain on (or a new brightness) sends the short on command, so the
+        lights keep the colour, white or effect they have, also one set in the
+        BRMesh app. A colour or white command ends a running effect, so
+        `effect: off` sends the last colour or white.
         """
         modes = self._attr_supported_color_modes
         if ATTR_BRIGHTNESS in kwargs:
@@ -174,12 +175,13 @@ class _FastconLightBase(LightEntity, RestoreEntity):
             self._attr_is_on = True
             self.async_write_ha_state()
             return
-        if self._attr_effect and not (
+        if not (
             ATTR_WHITE in kwargs
             or ATTR_RGB_COLOR in kwargs
             or kwargs.get(ATTR_EFFECT) == EFFECT_OFF
         ):
-            self._send(light_on(_level(self._attr_brightness or 255)))
+            level = 127 if self._attr_color_mode == ColorMode.ONOFF else None
+            self._send(light_on(level or _level(self._attr_brightness or 255)))
             self._attr_is_on = True
             self.async_write_ha_state()
             return

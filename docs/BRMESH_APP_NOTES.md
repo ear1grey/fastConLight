@@ -41,7 +41,7 @@ Packet building and encryption happen in a native library (`cn.com.broadlink.ble
 | `CMD_LIGHT_ON` | `FF` | on, full brightness |
 | `CMD_LIGHT_OFF` | `00` | off |
 | `CMD_GROUP_LIGHT_ON` | `7F` | "group on" (no on bit); where the app uses it is unknown |
-| `BLE_LIGHTNESS_MIN` / `MAX` | 5 / 127 | brightness range; ours goes down to 1 |
+| `BLE_LIGHTNESS_MIN` / `MAX` | 5 / 127 | brightness range; ours too |
 | `BLE_CW_MIN` / `MAX` | 0 / 255 | |
 | `BLE_JIFFIES_CNT_PER_SEC` | 64 | timers/effects; min 1, max 101 |
 | `BLE_BATCH_CTRL_MAX_CNT` | 15 | |
@@ -56,7 +56,7 @@ Sequence numbers start at `currentTimeMillis % 256`; 0 and 256 wrap to 1. On an 
 
 Decimal values are what the app uses; hex is calculated. All nine light types in `protocol.py` (`LIGHT_TYPE_NAMES`) match.
 
-**Corrections needed in SPECIFICATION.md §5 and `DEVICE_TYPE_NAMES`:**
+**Corrected in SPECIFICATION.md §5 and `DEVICE_TYPE_NAMES` (2.30.1):**
 - **Fan = 44049**, not 43531.
 - **43463 / 43462 = Relay 3 / Relay 3 wireless.** They are not "Panel 3": the app has no Panel 3.
 
@@ -398,11 +398,7 @@ Other effect-related calls seen (not decoded): `controlDelaySceneWithDevice` wit
 
 ## 10. Follow-ups for the integration
 
-1. Use the full type list (§2) for `DEVICE_TYPE_NAMES` and fix Fan / Relay 3 in SPECIFICATION.md §5.
-2. Keep lights off 240–255:
-   - `next_free_address()` in `hub.py`
-   - number max in `number.py`
-   - manual add in `config_flow.py`
-3. Clamp brightness to at least 5 (`_level()` in `light.py`).
-4. Once group layouts are known, offer real groups (temp group 253 or fixed groups) instead of shared mesh addresses.
-5. Telling the phone app apart from lights (flags `1a` vs `02`) isn't possible with HA's `BluetoothServiceInfo` (no flags). Only the debug tool sees raw advertisements.
+1. Use the full type list (§2) for `DEVICE_TYPE_NAMES`. (Fan and Relay 3 are fixed.)
+2. *Done in 2.30.1:* lights stay off 240–255, and brightness is at least 5.
+3. Once group layouts are known, offer real groups (temp group 253 or fixed groups) instead of shared mesh addresses.
+4. Telling the phone app apart from lights (flags `1a` vs `02`) isn't possible with HA's `BluetoothServiceInfo` (no flags). Only the debug tool sees raw advertisements.

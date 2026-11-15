@@ -89,11 +89,12 @@ _STORE, _ADVERTISER = _stub_modules()
 
 from custom_components.fastcon.const import DEFAULT_EFFECTS  # noqa: E402
 from custom_components.fastcon.hub import FastconDevice, FastconHub  # noqa: E402
-from custom_components.fastcon.light import FastconLight  # noqa: E402
+from custom_components.fastcon.light import FastconLight, _level  # noqa: E402
 from custom_components.fastcon.protocol import (  # noqa: E402
     LIGHT_RGBCW,
     light_on,
     light_rgb,
+    light_white,
 )
 
 DID = "AABBCCDDEEFF"
@@ -260,6 +261,20 @@ class EffectTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.light._attr_effect, self.name)
         self.assertEqual(sent, [light_on(127)])
 
+    async def test_plain_on_keeps_the_lights_colour(self):
+        sent = []
+        self.light._send = sent.append
+        await self.light.async_turn_on()
+        await self.light.async_turn_on(brightness=128)
+        self.assertEqual(sent, [light_on(127), light_on(64)])
+
+    async def test_colour_and_white_are_sent(self):
+        sent = []
+        self.light._send = sent.append
+        await self.light.async_turn_on(rgb_color=(255, 0, 0))
+        await self.light.async_turn_on(white=255)
+        self.assertEqual(sent, [light_rgb(255, 0, 0, 127), light_white(127)])
+
 
 class TakingTurnsTest(unittest.IsolatedAsyncioTestCase):
     """The send queue, with short times: a slot of 20 ms, commands of 60 ms."""
@@ -391,6 +406,22 @@ class TakingTurnsTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(attempts, 10)
         results = [record["result"] for record in self.hub.recent_broadcasts]
         self.assertEqual(results, ["hci0: no adapter"] * 2)
+
+
+class AppLimitsTest(unittest.TestCase):
+    def test_brightness_level_is_at_least_the_apps_minimum(self):
+        self.assertEqual(_level(1), 5)
+        self.assertEqual(_level(255), 127)
+
+    def test_next_free_address_skips_the_apps_group_addresses(self):
+        hub = _hub()
+        for address in range(1, 240):
+            device = _device(f"{address:012X}")
+            device.mesh_address = address
+            hub.devices[device.did] = device
+        self.assertEqual(hub.next_free_address(), 239)
+        del hub.devices[f"{7:012X}"]
+        self.assertEqual(hub.next_free_address(), 7)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from . import FastconConfigEntry
 from .const import signal_device_updated, signal_new_device
 from .entity import light_device_info
 from .hub import FastconDevice, FastconHub
-from .protocol import is_light
+from .protocol import MAX_LIGHT_ADDRESS, is_light
 
 
 async def async_setup_entry(
@@ -51,7 +51,7 @@ class FastconMeshAddress(NumberEntity):
     _attr_entity_category = EntityCategory.CONFIG
     _attr_mode = NumberMode.BOX
     _attr_native_min_value = 1
-    _attr_native_max_value = 255
+    _attr_native_max_value = MAX_LIGHT_ADDRESS
     _attr_native_step = 1
 
     def __init__(self, hub: FastconHub, device: FastconDevice) -> None:

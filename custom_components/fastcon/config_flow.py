@@ -47,7 +47,7 @@ from .const import (
     TRANSMITTER_ACTION_SUFFIX,
 )
 from .hub import FastconDevice
-from .protocol import EFFECT_COLORS, device_type_name, is_light
+from .protocol import EFFECT_COLORS, MAX_LIGHT_ADDRESS, device_type_name, is_light
 
 CONF_GROUP_ID = "group_id"
 CONF_LIGHTS = "lights"
@@ -629,7 +629,7 @@ class FastconOptionsFlow(OptionsFlow):
                     vol.Required(CONF_DEVICE_KEY): str,
                     vol.Required(
                         CONF_MESH_ADDRESS, default=hub.next_free_address()
-                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=255)),
+                    ): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_LIGHT_ADDRESS)),
                 }
             ),
             errors=errors,

@@ -59,6 +59,7 @@ from .const import (
 )
 from .protocol import (
     ALL_LIGHTS_ADDRESS,
+    MAX_LIGHT_ADDRESS,
     EFFECT_COLORS,
     EFFECT_MODE_FADE,
     EFFECT_MODE_JUMP,
@@ -696,9 +697,12 @@ class FastconHub:
         return next((hub for hub in hubs if hub.auto_bind), hubs[0]) is self
 
     def next_free_address(self) -> int:
-        """Lowest mesh address (1-255) not used by a known device."""
+        """Lowest mesh address (1-239) not used by a known device."""
         used = {device.mesh_address for device in self.devices.values()}
-        return next((addr for addr in range(1, 256) if addr not in used), 255)
+        return next(
+            (addr for addr in range(1, MAX_LIGHT_ADDRESS + 1) if addr not in used),
+            MAX_LIGHT_ADDRESS,
+        )
 
     @callback
     def async_add_device(self, device: FastconDevice) -> None:
@@ -977,8 +981,10 @@ class FastconHub:
         Nothing is sent yet. Several lights may share an address; they then
         all follow commands to it.
         """
-        if not 1 <= address <= 255:
-            raise ServiceValidationError(f"Mesh address {address} is not between 1 and 255")
+        if not 1 <= address <= MAX_LIGHT_ADDRESS:
+            raise ServiceValidationError(
+                f"Mesh address {address} is not between 1 and {MAX_LIGHT_ADDRESS}"
+            )
         new_address = None if address == device.mesh_address else address
         if new_address != device.new_address:
             device.new_address = new_address

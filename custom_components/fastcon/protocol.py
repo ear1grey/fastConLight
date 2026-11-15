@@ -70,12 +70,12 @@ LIGHT_TYPE_NAMES = {
 DEVICE_TYPE_NAMES = {
     **LIGHT_TYPE_NAMES,
     43499: "Curtain",
-    43531: "Fan",
+    44049: "Fan",
     43500: "Gateway",
     43756: "Gateway AC",
     10058: "Gateway IHG",
-    43463: "Panel 3",
-    43462: "Panel 3 wireless",
+    43463: "Relay 3",
+    43462: "Relay 3 wireless",
     43473: "Panel 4",
     43472: "Panel 4 wireless",
     43461: "Panel 6",
@@ -350,6 +350,9 @@ class CommandBuilder:
 # time sync there; lights follow "on" to it but ignore "off", so switching all
 # lights uses light_by_type instead.
 ALL_LIGHTS_ADDRESS = 0
+# Highest mesh address for a light; the app uses 240-255 for groups and scenes
+# (253 = temporary group).
+MAX_LIGHT_ADDRESS = 239
 
 
 def light_off() -> bytes:

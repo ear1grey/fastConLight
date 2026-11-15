@@ -120,7 +120,7 @@ BRMesh packets are 31 bytes and fit a legacy (Bluetooth 4.x) advertisement, whic
 - **BLE:** Extended advertising callbacks support
 - **WiFi:** 2.4GHz network
 - **Groups:** a light stores one group id (0 = none). **Configure → Groups** saves a group (id 1–255, name, lights) and sends control type 1 `21 <mesh address> <group>` (not forwarded) to every light that joins or leaves (group 0). Groups and memberships are stored with the devices. Details and captures: [docs/BRMESH_APP_NOTES.md](docs/BRMESH_APP_NOTES.md#7-groups).
-- **Effects:** **Configure → Effects** stores colour effects (name, mode fade/jump, speed 1–100, up to 9 colours) with the devices; defaults are the BRMesh app's 21 predefined effects (docs/BRMESH_APP_NOTES.md), re-addable from the Effects menu. Colour lights, groups and All lights list them as HA effects. Starting one sends control type 8 `[8 | (2 + n) << 4] [address] [speed] [mode << 6 | colour 1] [colour 2…]` (colours 3-bit: bit 0 blue, bit 1 red, bit 2 green) to each light separately (effects address one light). A colour or white command ends an effect; plain on or a new brightness sends the short on command, which keeps it running. Details: [docs/BRMESH_APP_NOTES.md](docs/BRMESH_APP_NOTES.md).
+- **Effects:** **Configure → Effects** stores colour effects (name, mode fade/jump, speed 1–100, up to 9 colours) with the devices; defaults are the BRMesh app's 21 predefined effects (docs/BRMESH_APP_NOTES.md), re-addable from the Effects menu. Colour lights, groups and All lights list them as HA effects. Starting one sends control type 8 `[8 | (2 + n) << 4] [address] [speed] [mode << 6 | colour 1] [colour 2…]` (colours 3-bit: bit 0 blue, bit 1 red, bit 2 green) to each light separately (effects address one light). A colour or white command ends an effect; plain on or a new brightness sends the short on command, which keeps it running. The short on command is also what plain on sends without an effect, so lights keep the colour or white they have, also one set in the BRMesh app (HA doesn't know it and may show another colour). Details: [docs/BRMESH_APP_NOTES.md](docs/BRMESH_APP_NOTES.md).
 - **Storage:** Custom partition table for ESP32-C6
 
 ### 3.3 ESPHome Configuration Files
@@ -195,7 +195,7 @@ Confirmed from commands relayed by real lights (October 2026). The ESP32 firmwar
 
 ## 5. Device Types
 
-The BRMesh app knows many more types than listed here, and two entries below are wrong (Fan is 44049; 43463/43462 are Relay 3, not Panel 3). The full list from the app is in [docs/BRMESH_APP_NOTES.md](docs/BRMESH_APP_NOTES.md#2-device-types).
+The BRMesh app knows many more types than listed here. The full list from the app is in [docs/BRMESH_APP_NOTES.md](docs/BRMESH_APP_NOTES.md#2-device-types).
 
 ### 5.1 Light Types
 
@@ -216,12 +216,12 @@ The BRMesh app knows many more types than listed here, and two entries below are
 | Device Type | Code (Dec) | Code (Hex) | Description |
 |-------------|------------|------------|-------------|
 | Curtain | 43499 | 0xA9EB | Curtain controller |
-| Fan | 43531 | 0xAA0B | Fan controller |
+| Fan | 44049 | 0xAC11 | Fan controller |
 | Gateway | 43500 | 0xA9EC | Mesh gateway |
 | Gateway_AC | 43756 | 0xAAEC | AC gateway |
 | Gateway_IHG | 10058 | 0x274A | IHG gateway |
-| Panel_3 | 43463 | 0xA9C7 | 3-button panel |
-| Panel_3_Wireless | 43462 | 0xA9C6 | 3-button wireless panel |
+| Relay_3 | 43463 | 0xA9C7 | Triple relay |
+| Relay_3_Wireless | 43462 | 0xA9C6 | Triple wireless relay |
 | Panel_4 | 43473 | 0xA9D1 | 4-button panel |
 | Panel_4_Wireless | 43472 | 0xA9D0 | 4-button wireless panel |
 | Panel_6 | 43461 | 0xA9C5 | 6-button panel |
@@ -351,7 +351,7 @@ The `custom_components/fastcon` integration runs inside Home Assistant and uses 
 |--------|---------|
 | `button.<hub>_scan_for_devices` | Broadcasts the scan command |
 | `button.<hub>_bind_all_devices` | Presses every light's Bind button: binds each to its new mesh address if one is chosen, otherwise to its current one |
-| `number.brmesh_<name>_mesh_address` | Mesh address (1-255) for the light's next bind. Changing it sends nothing; Bind applies it. Several lights may share an address and then follow the same commands; their heartbeats can't be told apart, so they also share availability |
+| `number.brmesh_<name>_mesh_address` | Mesh address (1-239; the app uses 240-255 for groups and scenes) for the light's next bind. Changing it sends nothing; Bind applies it. Several lights may share an address and then follow the same commands; their heartbeats can't be told apart, so they also share availability |
 | `button.brmesh_<name>_bind` | Binds just this light, to the chosen new mesh address if any. The light keeps its current address until a heartbeat from the new one confirms the bind; until then the bind is resent whenever the light announces itself |
 | `sensor.brmesh_<name>_bound_mesh_address` | Read-only: the mesh address commands go to. Changes only through Mesh address + Bind and a confirming heartbeat from the new address (or auto-bind of a new light). Attributes: `pending_address` (chosen, not yet confirmed) and `waiting_for_heartbeat` (bind sent). Heartbeats carry no DID, so a heartbeat from the new address confirms every light with a bind sent there, including when another light already uses it |
 | `switch.<hub>_auto_bind_discovered_lights` | When on, lights found by a scan are bound automatically (off by default, saved) |
