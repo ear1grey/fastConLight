@@ -32,7 +32,8 @@
           "groups": "Groups",
           "effects": "Effects",
           "add_device": "Add a light manually",
-          "ambilight": "Ambilight"
+          "ambilight": "Ambilight",
+          "positions": "Light positions"
         }
       },
       "settings": {
@@ -116,7 +117,7 @@
       },
       "ambilight": {
         "title": "Ambilight",
-        "description": "Colour lights, groups and All lights get the effects Ambilight, Ambilight left, top, right and bottom, which follow the colours around the TV. The TV must be set up in Home Assistant with the Philips TV integration, and its Ambilight must be on.",
+        "description": "Colour lights, groups and All lights get the effects Ambilight, Ambilight left, top, right and bottom, which follow the colours around the TV, and Ambilight by position, which gives each light the colour nearest to it (see Light positions). The TV must be set up in Home Assistant with the Philips TV integration, and its Ambilight must be on.",
         "data": {
           "ambilight_tv": "Philips TV",
           "ambilight_response": "Response"
@@ -124,6 +125,23 @@
         "data_description": {
           "ambilight_tv": "Leave empty to turn this off.",
           "ambilight_response": "Calm fades slowly between scenes. Fast follows cuts and flashes at once."
+        }
+      },
+      "positions": {
+        "title": "Light positions",
+        "description": "Where each colour light is, for the effect Ambilight by position. Lights without a position show the whole picture's colour."
+      },
+      "position_edit": {
+        "title": "{light}",
+        "description": "Where is it when you look at the TV?",
+        "data": {
+          "across": "Left to right",
+          "height": "Height",
+          "clear": "Forget the position"
+        },
+        "data_description": {
+          "across": "-100 is the left edge of the screen or beyond, 0 the middle, 100 the right edge.",
+          "height": "100 is the top of the screen and the ceiling, 0 level with its middle, -100 the bottom."
         }
       }
     },

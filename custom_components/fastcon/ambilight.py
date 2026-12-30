@@ -29,7 +29,12 @@ AMBILIGHT_EFFECTS: dict[str, tuple[str, ...]] = {
     "Ambilight top": ("top",),
     "Ambilight right": ("right",),
     "Ambilight bottom": ("bottom",),
+    # Each light shows the part of the picture it is nearest to (see position_color)
+    "Ambilight by position": SIDES,
 }
+POSITION_EFFECT = "Ambilight by position"
+# How far around a light's position the picture counts; the screen is 2 x 2
+POSITION_SPREAD = 0.45
 # Response setting -> time constant of the smoothing in seconds
 RESPONSES = {"fast": 0.0, "balanced": 0.35, "calm": 1.2}
 DEFAULT_RESPONSE = "balanced"
@@ -43,17 +48,26 @@ LOST_AFTER = 5.0
 # Time on air per update. Longer ones once the colour stands still and now and
 # then after, so a light that missed an update catches up
 STREAM_DURATION = 0.15
+# With several colours at once each gets less, down to MIN_STREAM_DURATION, so
+# that a round of all of them takes about STREAM_ROUND
+MIN_STREAM_DURATION = 0.1
+STREAM_ROUND = 0.4
 SETTLE_AFTER = 0.8
 SETTLE_DURATION = 0.6
 REFRESH_INTERVAL = 15.0
 
 MIN_LEVEL = 5
-BLACK = 8  # below this (0-255) the picture counts as black
+# Below this (0-255) the picture counts as black. Some TVs show 11 for black
+BLACK = 14
 # Smaller changes than these aren't visible and aren't sent
 COLOR_STEP = 6
 LEVEL_STEP = 3
 
 type Color = tuple[float, float, float]
+# Left to right and bottom to top, both -1 to 1
+type Position = tuple[float, float]
+# What a light looks at: its effect, and its position if the effect uses it
+type View = tuple[str, Position | None]
 type Reader = Callable[[], Awaitable[dict | None]]
 
 
@@ -62,6 +76,7 @@ class Device(Protocol):
 
     did: str
     group: int
+    position: Position | None
 
 
 def _channel(value: object) -> float:
@@ -78,28 +93,72 @@ def side_color(frame: dict, sides: Iterable[str]) -> Color | None:
     brightness is the mean over all pixels. A TV without lights on the wanted
     sides (many have none at the bottom) gives the colour of all it has.
     """
-    pixels: dict[str, list[Color]] = {side: [] for side in SIDES}
+    pixels = _pixels(frame)
+    chosen = [color for side, _, color in pixels if side in sides] or [
+        color for _, _, color in pixels
+    ]
+    return _mix([(1.0, color) for color in chosen])
+
+
+def position_color(frame: dict, position: Position) -> Color | None:
+    """Colour of the picture's edge around a position, None if the frame has none.
+
+    Near pixels count most and it fades out with the distance, so lights next to
+    each other differ a little and nothing jumps. A light in the middle of the
+    ceiling gets the middle of the top edge, or of both sides on a TV that has
+    no lights at the top.
+    """
+    pixels = _pixels(frame)
+    if not pixels:
+        return None
+    distances = [
+        (x - position[0]) ** 2 + (y - position[1]) ** 2 for _, (x, y), _ in pixels
+    ]
+    nearest = min(distances)
+    return _mix(
+        [
+            (math.exp((nearest - distance) / (2 * POSITION_SPREAD**2)), color)
+            for distance, (_, _, color) in zip(distances, pixels)
+        ]
+    )
+
+
+def _pixels(frame: dict) -> list[tuple[str, Position, Color]]:
+    """Side, place on the edge of the screen and colour of every pixel."""
+    result = []
     for layer in frame.values() if isinstance(frame, dict) else ():
         if not isinstance(layer, dict):
             continue
         for side in SIDES:
             if not isinstance(leds := layer.get(side), dict):
                 continue
-            for led in leds.values():
+            for number, led in leds.items():
                 try:
-                    pixels[side].append(tuple(_channel(led[c]) for c in "rgb"))
+                    color = tuple(_channel(led[c]) for c in "rgb")
+                    along = (int(number) + 0.5) / len(leds) * 2 - 1
                 except (KeyError, TypeError, ValueError):
                     continue
-    chosen = [p for side in sides for p in pixels[side]] or [
-        p for side in SIDES for p in pixels[side]
-    ]
-    if not chosen:
+                if not -1 <= along <= 1:
+                    continue
+                # Numbered clockwise as seen by the viewer
+                place = {
+                    "left": (-1.0, along),
+                    "top": (along, 1.0),
+                    "right": (1.0, -along),
+                    "bottom": (-along, -1.0),
+                }[side]
+                result.append((side, place, color))
+    return result
+
+
+def _mix(weighted: list[tuple[float, Color]]) -> Color | None:
+    if not weighted:
         return None
-    weights = [max(p) - min(p) + 0.05 * max(p) for p in chosen]
-    brightness = sum(max(p) for p in chosen) / len(chosen)
-    if not (total := sum(weights)):
+    brightness = sum(w * max(c) for w, c in weighted) / sum(w for w, _ in weighted)
+    vivid = [(w * (max(c) - min(c) + 0.05 * max(c)), c) for w, c in weighted]
+    if not (total := sum(w for w, _ in vivid)):
         return 0.0, 0.0, 0.0
-    mean = [sum(w * p[i] for w, p in zip(weights, chosen)) / total for i in range(3)]
+    mean = [sum(w * c[i] for w, c in vivid) / total for i in range(3)]
     scale = brightness / max(mean)
     return mean[0] * scale, mean[1] * scale, mean[2] * scale
 
@@ -128,6 +187,12 @@ class _Followed:
     level: int  # brightest it may get, 5-127
     fallback: bytes  # command for its own colour, while the TV shows nothing
     fallback_sent: bool = False
+
+    @property
+    def view(self) -> View:
+        """The part of the picture it shows; without a position, the whole."""
+        position = self.device.position if self.effect == POSITION_EFFECT else None
+        return self.effect, tuple(position) if position else None
 
 
 @dataclass
@@ -164,8 +229,8 @@ class AmbilightFollower:
         self._constant = RESPONSES.get(response, RESPONSES[DEFAULT_RESPONSE])
         self._followed: dict[str, _Followed] = {}
         self._changed = asyncio.Event()
-        self._smoothed: dict[str, Color] = {}
-        self._hue: dict[str, Color] = {}
+        self._smoothed: dict[View, Color] = {}
+        self._hue: dict[View, Color] = {}
         self._sent: dict[Target, _Sent] = {}
         self._last_frame: float | None = None
         self._failing = False
@@ -245,8 +310,12 @@ class AmbilightFollower:
     def process(self, frame: dict | None, now: float) -> bool:
         """Send what a frame changes; returns whether it held a picture."""
         colors = {
-            effect: side_color(frame, AMBILIGHT_EFFECTS[effect])
-            for effect in ({f.effect for f in self._followed.values()} if frame else ())
+            view: (
+                position_color(frame, view[1])
+                if view[1]
+                else side_color(frame, AMBILIGHT_EFFECTS[view[0]])
+            )
+            for view in ({f.view for f in self._followed.values()} if frame else ())
         }
         if not colors or None in colors.values():
             if self._last_frame is None or now - self._last_frame > LOST_AFTER:
@@ -256,16 +325,18 @@ class AmbilightFollower:
         elapsed = 0.0 if self._last_frame is None else now - self._last_frame
         self._last_frame = now
         self.frames += 1
-        for effect, color in colors.items():
-            self._smoothed[effect] = smooth(
-                self._smoothed.get(effect), color, elapsed, self._constant
-            )
+        self._smoothed = {
+            view: smooth(self._smoothed.get(view), color, elapsed, self._constant)
+            for view, color in colors.items()
+        }
+        self._hue = {view: hue for view, hue in self._hue.items() if view in colors}
         for followed in self._followed.values():
             followed.fallback_sent = False
-        targets = self._targets(lambda f: (f.effect, f.level))
+        targets = self._targets(lambda f: (f.view, f.level))
         self._sent = {t: s for t, s in self._sent.items() if t in targets}
-        for target, (effect, level) in targets.items():
-            self._update(target, self._command(effect, level), now)
+        duration = max(MIN_STREAM_DURATION, min(STREAM_DURATION, STREAM_ROUND / len(targets)))
+        for target, (view, level) in targets.items():
+            self._update(target, self._command(view, level), now, duration)
         return True
 
     def _fall_back(self) -> None:
@@ -280,22 +351,21 @@ class AmbilightFollower:
         for did in waiting:
             self._followed[did].fallback_sent = True
 
-    def _command(self, effect: str, level: int) -> bytes:
-        color = self._smoothed[effect]
+    def _command(self, view: View, level: int) -> bytes:
+        color = self._smoothed[view]
         value = max(color)
         if value >= BLACK:
-            self._hue[effect] = tuple(c * 255 / value for c in color)
+            self._hue[view] = tuple(c * 255 / value for c in color)
         # In black scenes the light dims but keeps its hue instead of going off
-        r, g, b = self._hue.get(effect, (255.0, 255.0, 255.0))
+        r, g, b = self._hue.get(view, (255.0, 255.0, 255.0))
         return light_rgb(
             round(r), round(g), round(b), max(MIN_LEVEL, min(level, round(level * value / 255)))
         )
 
-    def _update(self, target: Target, command: bytes, now: float) -> None:
+    def _update(self, target: Target, command: bytes, now: float, duration: float) -> None:
         last = self._sent.get(target)
         if last is None or differs(command, last.command):
             self._sent[target] = _Sent(command, now, now)
-            duration = STREAM_DURATION
         elif not last.settled and now - last.changed >= SETTLE_AFTER:
             last.settled = True
             last.command, last.aired = command, now

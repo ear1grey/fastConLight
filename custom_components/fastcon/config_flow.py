@@ -52,12 +52,13 @@ from .const import (
     TRANSMITTER_ACTION_SUFFIX,
 )
 from .hub import FastconDevice
-from .protocol import EFFECT_COLORS, MAX_LIGHT_ADDRESS, device_type_name, is_light
+from .protocol import COLOR_LIGHT_TYPES, EFFECT_COLORS, MAX_LIGHT_ADDRESS, device_type_name, is_light
 
 CONF_GROUP_ID = "group_id"
 CONF_LIGHTS = "lights"
 CONF_DELETE = "delete"
 CONF_BACK = "back"
+CONF_CLEAR = "clear"
 # Menu entry leading back to the main menu (HA flows have no back button)
 BACK_TO_MENU = {"init": "← Back"}
 CONF_AREA = "area"
@@ -167,7 +168,8 @@ class FastconOptionsFlow(OptionsFlow):
         return self.async_show_menu(
             step_id="init",
             menu_options=[
-                "overview", "settings", "groups", "effects", "ambilight", "add_device"
+                "overview", "settings", "groups", "effects", "ambilight", "positions",
+                "add_device",
             ],
         )
 
@@ -358,10 +360,11 @@ class FastconOptionsFlow(OptionsFlow):
         return await self.async_step_group_edit()
 
     def __getattr__(self, name: str) -> Any:
-        """Menu entries group_<id> and effect_<index> open that item's form."""
+        """Menu entries group_<id>, effect_<index> and position_<index> open that item's form."""
         for prefix, attr, target in (
             ("async_step_group_", "_group_id", "async_step_group_edit"),
             ("async_step_effect_", "_effect_index", "async_step_effect_edit"),
+            ("async_step_position_", "_position_index", "async_step_position_edit"),
         ):
             if name.startswith(prefix) and name[len(prefix) :].isdigit():
                 value = int(name[len(prefix) :])
@@ -563,6 +566,77 @@ class FastconOptionsFlow(OptionsFlow):
                     ),
                 }
             ),
+        )
+
+    def _position_lights(self) -> list[FastconDevice]:
+        return sorted(
+            (
+                d
+                for d in self.config_entry.runtime_data.devices.values()
+                if d.device_type in COLOR_LIGHT_TYPES
+            ),
+            key=lambda d: (d.mesh_address, d.did),
+        )
+
+    async def async_step_positions(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Menu: one entry per colour light, to say where it is relative to the TV."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+
+        def place(device: FastconDevice) -> str:
+            if device.position is None:
+                return "not set"
+            x, y = (round(v * 100) for v in device.position)
+            side = "centre" if not x else f"{abs(x)}% {'left' if x < 0 else 'right'}"
+            return f"{side}, height {y}"
+
+        return self.async_show_menu(
+            step_id="positions",
+            menu_options={
+                **BACK_TO_MENU,
+                **{
+                    f"position_{i}": f"{self._light_name(d)}: {place(d)}"
+                    for i, d in enumerate(self._position_lights())
+                },
+            },
+        )
+
+    async def async_step_position_edit(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Where one light is; saving leads back to the list for the next one."""
+        hub = self.config_entry.runtime_data
+        lights = self._position_lights()
+        index = getattr(self, "_position_index", 0)
+        if index >= len(lights):  # removed meanwhile
+            return await self.async_step_positions()
+        device = lights[index]
+        if user_input is not None:
+            hub.async_set_position(
+                device,
+                None
+                if user_input.get(CONF_CLEAR)
+                else (user_input["across"] / 100, user_input["height"] / 100),
+            )
+            return await self.async_step_positions()
+        x, y = device.position or (0, 1)
+        slider = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=-100, max=100, step=5, mode=selector.NumberSelectorMode.SLIDER
+            )
+        )
+        return self.async_show_form(
+            step_id="position_edit",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("across", default=round(x * 100)): slider,
+                    vol.Required("height", default=round(y * 100)): slider,
+                    vol.Optional(CONF_CLEAR, default=False): bool,
+                }
+            ),
+            description_placeholders={"light": self._light_name(device)},
         )
 
     async def async_step_settings(

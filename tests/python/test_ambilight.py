@@ -20,6 +20,7 @@ from custom_components.fastcon.ambilight import (
     AmbilightFollower,
     Target,
     differs,
+    position_color,
     side_color,
     smooth,
 )
@@ -78,6 +79,26 @@ class ColorTest(unittest.TestCase):
             self.assertIsNone(side_color(bad, ("left",)), bad)
         self.assertEqual(side_color(frame(left=(999, -5, 0)), ("left",)), (255, 0, 0))
 
+    def test_position_picks_the_nearest_part_of_the_edge(self):
+        # Pixels run clockwise: left upwards, top to the right, right downwards
+        rainbow = {"layer1": {
+            "left": {"0": dict(r=0, g=0, b=0), "1": dict(r=250, g=0, b=0)},
+            "top": {str(i): dict(r=250 - 80 * i, g=0, b=80 * i) for i in range(4)},
+            "right": {"0": dict(r=0, g=0, b=250), "1": dict(r=0, g=0, b=0)},
+        }}
+        left, middle, right = (position_color(rainbow, (x, 1)) for x in (-1, 0, 1))
+        self.assertGreater(left[0], 4 * left[2])
+        self.assertGreater(right[2], 4 * right[0])
+        self.assertAlmostEqual(middle[0], middle[2], delta=30)
+        self.assertLess(max(position_color(rainbow, (-1, -1))), max(left))
+        self.assertIsNone(position_color({}, (0, 1)))
+
+    def test_position_on_a_tv_without_lights_at_the_top(self):
+        two = frame(left=(200, 0, 0), right=(0, 0, 200))
+        self.assertGreater(position_color(two, (-0.5, 1))[0], 150)
+        r, _, b = position_color(two, (0, 1))
+        self.assertAlmostEqual(r, b)
+
     def test_smoothing_does_not_depend_on_the_frame_rate(self):
         once = smooth((0, 0, 0), (200, 0, 0), 0.5, 0.35)
         twice = smooth(smooth((0, 0, 0), (200, 0, 0), 0.25, 0.35), (200, 0, 0), 0.25, 0.35)
@@ -131,6 +152,18 @@ class FollowerTest(unittest.TestCase):
             {tuple(t.dids)[0]: c for t, c, _ in self.sent},
             {DID: light_rgb(255, 0, 0, 127), OTHER_DID: light_rgb(0, 0, 255, 127)},
         )
+
+    def test_by_position_each_light_gets_its_own_colour(self):
+        self.lights[0].position, self.lights[1].position = (-1, 1), (1, 1)
+        for light in self.lights[:2]:
+            light.group = 1
+        self._follow(*self.lights, effect="Ambilight by position")
+        self.follower.process(frame(left=(255, 0, 0), right=(0, 0, 255)), 0)
+        colors = {tuple(t.dids)[0]: c for t, c, _ in self.sent}
+        self.assertEqual(len(colors), 3)
+        self.assertGreater(colors[DID][2], colors[DID][1])  # red over blue
+        self.assertGreater(colors[OTHER_DID][1], colors[OTHER_DID][2])
+        self.assertLess(self.sent[0][2], STREAM_DURATION)
 
     def test_brightness_caps_the_level_and_black_dims_but_keeps_the_hue(self):
         self._follow(self.lights[0], level=60)

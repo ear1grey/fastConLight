@@ -120,6 +120,9 @@ class FastconDevice:
     bind_sent: bool = False
     # Group the light is in (0 = none); a light is in at most one group
     group: int = 0
+    # Where it is as seen from the sofa, for "Ambilight by position": left to
+    # right and bottom to top of the screen, both -1 to 1
+    position: tuple[float, float] | None = None
 
     @property
     def bind_address(self) -> int:
@@ -889,6 +892,14 @@ class FastconHub:
         dids = {d.did for d in devices}
         self._drop_light_commands(dids)
         self.ambilight.follow(devices, effect, level, fallback, restored)
+
+    @callback
+    def async_set_position(
+        self, device: FastconDevice, position: tuple[float, float] | None
+    ) -> None:
+        """Set where a light is relative to the TV; used from the next picture on."""
+        device.position = position
+        self._async_save()
 
     def _drop_light_commands(self, dids: set[str]) -> None:
         """Forget unsent light commands that only reach these lights."""
