@@ -100,6 +100,10 @@ def device_type_name(device_type: int) -> str:
     return DEVICE_TYPE_NAMES.get(device_type, f"unknown type 0x{device_type:04X}")
 
 
+# Lights that take the colour command
+COLOR_LIGHT_TYPES = frozenset({LIGHT_RGB, LIGHT_RGBW, LIGHT_RGBCW})
+
+
 def is_light(device_type: int) -> bool:
     """Return True if the device type is a light."""
     return device_type in LIGHT_TYPE_NAMES

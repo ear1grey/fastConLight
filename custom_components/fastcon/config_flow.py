@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 from typing import Any
 
 import voluptuous as vol
@@ -25,10 +26,13 @@ from homeassistant.helpers import (
 )
 
 from .advertiser import async_list_adapters
+from .ambilight import AMBILIGHT_EFFECTS, DEFAULT_RESPONSE, RESPONSES
 from .const import (
     CONF_ADAPTER,
     CONF_ADVERTISE_DURATION,
     CONF_ADVERTISE_INTERVAL,
+    CONF_AMBILIGHT_RESPONSE,
+    CONF_AMBILIGHT_TV,
     CONF_DEVICE_ID,
     CONF_DEVICE_KEY,
     CONF_DEVICE_TYPE,
@@ -43,6 +47,7 @@ from .const import (
     DEFAULT_RELAY_SCAN,
     DEVICE_ADDRESS_PREFIX,
     DOMAIN,
+    PHILIPS_TV_DOMAIN,
     group_device_id,
     TRANSMITTER_ACTION_SUFFIX,
 )
@@ -126,16 +131,19 @@ class FastconConfigFlow(ConfigFlow, domain=DOMAIN):
         if not adapters:
             return self.async_abort(reason="no_adapters")
 
-        first = not self._async_current_entries()
+        values = user_input or {}
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_NAME, default="BRMesh"): str,
-                    vol.Required(CONF_ADAPTER, default=adapters[0]): vol.In(adapters),
-                    # The default key only for the first mesh; the next needs its own.
+                    vol.Required(CONF_NAME, default=values.get(CONF_NAME, "BRMesh")): str,
                     vol.Required(
-                        CONF_PHONE_KEY, default=DEFAULT_PHONE_KEY if first else ""
+                        CONF_ADAPTER, default=values.get(CONF_ADAPTER, adapters[0])
+                    ): vol.In(adapters),
+                    # Not the app's well-known default key, which anyone can use
+                    vol.Required(
+                        CONF_PHONE_KEY,
+                        default=values.get(CONF_PHONE_KEY, secrets.token_hex(4).upper()),
                     ): str,
                 }
             ),
@@ -158,7 +166,9 @@ class FastconOptionsFlow(OptionsFlow):
         """Show the menu."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["overview", "settings", "groups", "effects", "add_device"],
+            menu_options=[
+                "overview", "settings", "groups", "effects", "ambilight", "add_device"
+            ],
         )
 
     def _light_name(self, device) -> str:
@@ -264,7 +274,7 @@ class FastconOptionsFlow(OptionsFlow):
             ]
             if not name:
                 errors[CONF_NAME] = "name_required"
-            elif any(
+            elif name in AMBILIGHT_EFFECTS or any(
                 e["name"] == name for e in hub.effects if current is None or e is not current
             ):
                 errors[CONF_NAME] = "effect_name_in_use"
@@ -509,6 +519,52 @@ class FastconOptionsFlow(OptionsFlow):
                 found.append(f"BRMesh {hub.devices[did].name}")
         return found
 
+    async def async_step_ambilight(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose the Philips TV whose Ambilight lights can follow."""
+        options = dict(self.config_entry.options)
+        tvs = {
+            entry.entry_id: entry.title
+            for entry in self.hass.config_entries.async_entries(PHILIPS_TV_DOMAIN)
+        }
+        if not tvs and CONF_AMBILIGHT_TV not in options:
+            return self.async_abort(reason="no_philips_tv")
+        if user_input is not None:
+            options.pop(CONF_AMBILIGHT_TV, None)
+            return self.async_create_entry(data={**options, **user_input})
+        tv = options.get(CONF_AMBILIGHT_TV) or (next(iter(tvs)) if len(tvs) == 1 else None)
+        return self.async_show_form(
+            step_id="ambilight",
+            data_schema=vol.Schema(
+                {
+                    # Emptied: off
+                    vol.Optional(
+                        CONF_AMBILIGHT_TV,
+                        description={"suggested_value": tv if tv in tvs else None},
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(value=entry_id, label=title)
+                                for entry_id, title in tvs.items()
+                            ],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_AMBILIGHT_RESPONSE,
+                        default=options.get(CONF_AMBILIGHT_RESPONSE, DEFAULT_RESPONSE),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=list(RESPONSES),
+                            mode=selector.SelectSelectorMode.LIST,
+                            translation_key="ambilight_response",
+                        )
+                    ),
+                }
+            ),
+        )
+
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -531,7 +587,11 @@ class FastconOptionsFlow(OptionsFlow):
                 errors[CONF_PHONE_KEY] = "key_in_use"
             else:
                 return self.async_create_entry(
-                    data={**user_input, CONF_PHONE_KEY: phone_key.upper()}
+                    data={
+                        **self.config_entry.options,
+                        **user_input,
+                        CONF_PHONE_KEY: phone_key.upper(),
+                    }
                 )
 
         return self.async_show_form(
