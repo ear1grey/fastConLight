@@ -443,7 +443,7 @@ class PairingTest(unittest.TestCase):
         self.hub._async_on_advertisement(info, None)
 
     def test_lights_that_send_from_their_own_address(self):
-        # Received from Dusktec TD3C001 downlights
+        # As received from Dusktec TD3C001 downlights, with other device IDs
         self.hub.async_scan()
         self._receive("01:C3:B2:A1:70:E8", "4e0c7ac8e870a1b2c301a1a85e367bc4")
         self._receive("02:C3:B2:A1:70:E8", "4e6e7f68e870a1b2c302a1a85e367bc4")
