@@ -227,7 +227,13 @@ class MgmtAdvertiser:
 
     async def _remove(self, instance: int, quiet: bool = False) -> None:
         try:
-            await self._request(MGMT_OP_REMOVE_ADVERTISING, bytes((instance,)))
+            try:
+                await self._request(MGMT_OP_REMOVE_ADVERTISING, bytes((instance,)))
+            except TimeoutError:
+                # The reply can get lost among the scan events. Ask again, as the
+                # packet would stay on air until the next command; if it is gone
+                # already, that gives Invalid Parameters.
+                await self._request(MGMT_OP_REMOVE_ADVERTISING, bytes((instance,)))
         except (MgmtError, OSError, TimeoutError) as err:
             # Invalid Parameters just means there was nothing to remove.
             if quiet or getattr(err, "status", None) == 0x0D:
@@ -235,7 +241,7 @@ class MgmtAdvertiser:
             else:
                 _LOGGER.warning(
                     "Could not stop advertising instance %d on hci%d: %s",
-                    instance, self._index, err,
+                    instance, self._index, str(err) or "timed out",
                 )
 
     def close(self) -> None:

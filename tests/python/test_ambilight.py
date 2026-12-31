@@ -5,7 +5,7 @@ Run with: python -m unittest discover -s tests/python
 
 import asyncio
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import test_hub  # noqa: F401 - puts the Home Assistant stubs in place
 from test_hub import DID, OTHER_DID, _device, _hub
@@ -25,6 +25,11 @@ from custom_components.fastcon.ambilight import (
     smooth,
 )
 from custom_components.fastcon.light import FastconAllLights, FastconGroupLight, FastconLight
+from custom_components.fastcon.mgmt import (
+    MGMT_OP_REMOVE_ADVERTISING,
+    MgmtAdvertiser,
+    MgmtStatusError,
+)
 from custom_components.fastcon.protocol import (
     LIGHT_CCT,
     LIGHT_RGBW,
@@ -353,6 +358,39 @@ class HubTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.08)
         task.cancel()
         self.assertEqual(len(logs.output), 1)
+
+
+class StopAdvertisingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_lost_reply_is_asked_for_again(self):
+        gone = MgmtStatusError(MGMT_OP_REMOVE_ADVERTISING, 0x0D)
+        for replies, warns in (
+            ([TimeoutError(), b""], False),
+            ([TimeoutError(), gone], False),
+            ([gone], False),
+            ([TimeoutError(), TimeoutError()], True),
+        ):
+            advertiser = MgmtAdvertiser("hci0", 100)
+            advertiser._request = AsyncMock(side_effect=replies)
+            with patch("custom_components.fastcon.mgmt._LOGGER.warning") as warning:
+                await advertiser._remove(5)
+            self.assertEqual(advertiser._request.await_count, len(replies))
+            self.assertEqual(warning.called, warns)
+
+
+class RelayTest(unittest.TestCase):
+    def test_a_light_passing_our_packet_on_is_not_an_echo(self):
+        hub = _hub()
+        hub.devices[DID] = _device()
+        payload = hub._builder.light(1, hub.phone_key, light_on(9))
+        hub._sent_payloads.append(payload)
+        own = bytes.fromhex(DID)[::-1].hex(":")
+        for address, direction in (
+            (own, "received"), ("11:22:33:44:55:66", "received"), ("02:00:00:00:00:01", "echo"),
+        ):
+            info = type("Info", (), {})()
+            info.manufacturer_data, info.address, info.rssi = {0xFFF0: payload}, address, -60
+            hub._record_broadcast(info, payload)
+            self.assertEqual(hub.recent_broadcasts[-1]["direction"], direction)
 
 
 class SaveTest(unittest.IsolatedAsyncioTestCase):

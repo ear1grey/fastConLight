@@ -545,10 +545,12 @@ class FastconHub:
             d.name for d in self.devices.values() if mesh is not None and d.mesh_address == mesh
         ]
         own = info["kind"] == "control" and info.get("sequence") in self._sent_sequences
-        # Lights always send from 11:22:..., so our exact packet from any other
-        # address is one of our own senders heard by another, not a light.
+        # Lights pass our packets on, from 11:22:... or their own address. From any
+        # other address it is one of our own senders heard by another.
+        address = service_info.address.upper()
         echo = (
-            not service_info.address.upper().startswith(DEVICE_ADDRESS_PREFIX)
+            not address.startswith(DEVICE_ADDRESS_PREFIX)
+            and bytes.fromhex(address.replace(":", ""))[::-1].hex().upper() not in self.devices
             and payload in self._sent_payloads
         )
         action = describe_action({**info, "header_mesh": mesh})
