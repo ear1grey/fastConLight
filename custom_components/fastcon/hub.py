@@ -85,6 +85,7 @@ from .protocol import (
     describe_broadcast,
     describe_command,
     device_type_name,
+    did_address,
     is_light,
     light_on,
     parse_broadcast,
@@ -459,7 +460,9 @@ class FastconHub:
         if last is not None and now - last < AUTO_BIND_COOLDOWN:
             return
         self._last_auto_bind[device.did] = now
-        if not self.auto_bind:
+        # Anyone can announce a known light's DID, and a bind carries the phone
+        # key, so this too only happens after a scan
+        if not self.auto_bind or not self._pairing():
             if reported_address and reported_address != device.mesh_address:
                 _LOGGER.info(
                     "BRMesh %s reports mesh address %d but Home Assistant uses %d; "
@@ -561,7 +564,7 @@ class FastconHub:
         address = service_info.address.upper()
         echo = (
             not address.startswith(DEVICE_ADDRESS_PREFIX)
-            and bytes.fromhex(address.replace(":", ""))[::-1].hex().upper() not in self.devices
+            and all(address != did_address(bytes.fromhex(did)) for did in self.devices)
             and payload in self._sent_payloads
         )
         action = describe_action({**info, "header_mesh": mesh})

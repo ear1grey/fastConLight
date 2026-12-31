@@ -437,6 +437,11 @@ def parse_broadcast(payload: bytes) -> DiscoveredDevice | None:
     )
 
 
+def did_address(did: bytes) -> str:
+    """The address lights use that don't send from 11:22:...: their DID backwards."""
+    return did[::-1].hex(":").upper()
+
+
 def sent_by_light(address: str, payload: bytes) -> bool:
     """Whether a discovery broadcast came from the light it describes.
 
@@ -447,7 +452,7 @@ def sent_by_light(address: str, payload: bytes) -> bool:
     if address.startswith("11:22:"):
         return True
     found = parse_broadcast(payload)
-    return found is not None and address == found.did[::-1].hex(":").upper()
+    return found is not None and address == did_address(found.did)
 
 
 @dataclass(frozen=True)

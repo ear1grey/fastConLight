@@ -65,7 +65,7 @@ AUTO_BIND_COOLDOWN = 60  # seconds
 SCAN_ADOPT_WINDOW = 120
 # New lights are only added this long after a scan. Announcements aren't
 # authenticated: anyone in range could otherwise add devices at any time and,
-# with auto-bind on, be sent the phone key.
+# with auto-bind on, be sent the phone key. Auto-bind keeps to it as well.
 PAIRING_WINDOW = 600  # seconds
 # A mesh address a light reports when it announces itself counts as its real
 # one if a heartbeat decoded with the mesh's phone key comes from it within

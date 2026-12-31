@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
+from itertools import islice
 import logging
 import math
 import time
@@ -67,6 +68,11 @@ JOIN_DURATION = 0.3
 SETTLE_AFTER = 0.8
 SETTLE_DURATION = 0.6
 REFRESH_INTERVAL = 15.0
+
+# More than any TV has. What it answers isn't trusted: a huge picture would hold
+# up Home Assistant
+MAX_LAYERS = 8
+MAX_PIXELS = 200  # per side
 
 MIN_LEVEL = 5
 # Below this (0-255) the picture counts as black. Some TVs show 11 for black
@@ -138,17 +144,17 @@ def position_color(frame: dict, position: Position) -> Color | None:
 def _pixels(frame: dict) -> list[tuple[str, Position, Color]]:
     """Side, place on the edge of the screen and colour of every pixel."""
     result = []
-    for layer in frame.values() if isinstance(frame, dict) else ():
+    for layer in islice(frame.values(), MAX_LAYERS) if isinstance(frame, dict) else ():
         if not isinstance(layer, dict):
             continue
         for side in SIDES:
             if not isinstance(leds := layer.get(side), dict):
                 continue
-            for number, led in leds.items():
+            for number, led in islice(leds.items(), MAX_PIXELS):
                 try:
                     color = tuple(_channel(led[c]) for c in "rgb")
                     along = (int(number) + 0.5) / len(leds) * 2 - 1
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, OverflowError, TypeError, ValueError):
                     continue
                 if not -1 <= along <= 1:
                     continue
@@ -291,6 +297,7 @@ class AmbilightFollower:
         self._sent: dict[Target, _Sent] = {}
         self._last_frame: float | None = None
         self._failing = False
+        self._broken = False
         self.frames = 0
         self.updates = 0
 
@@ -346,7 +353,10 @@ class AmbilightFollower:
             try:
                 shown = self.process(await self._async_frame(), time.monotonic())
             except Exception:  # noqa: BLE001 - one bad frame must not end following
-                _LOGGER.exception("Could not follow the Ambilight")
+                # Once, as it may happen with every frame
+                if not self._broken:
+                    _LOGGER.exception("Could not follow the Ambilight")
+                self._broken = True
             if shown and self._wait_sent is not None:
                 # The next step starts from what the lights really got, and they
                 # all get every step
@@ -365,7 +375,10 @@ class AmbilightFollower:
                 frame = await self._read()
         except Exception as err:  # noqa: BLE001 - whatever the TV's library raises
             if not self._failing:
-                _LOGGER.warning("Could not read the TV's Ambilight colours: %r", err)
+                # Not the message: it can hold the TV's address or its whole answer
+                _LOGGER.warning(
+                    "Could not read the TV's Ambilight colours (%s)", type(err).__name__
+                )
             self._failing = True
             return None
         self._failing = False

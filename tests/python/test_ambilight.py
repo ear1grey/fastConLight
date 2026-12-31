@@ -5,7 +5,7 @@ Run with: python -m unittest discover -s tests/python
 
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import test_hub  # noqa: F401 - puts the Home Assistant stubs in place
 from test_hub import DID, OTHER_DID, _device, _hub
@@ -22,6 +22,7 @@ from custom_components.fastcon.ambilight import (
     AmbilightFollower,
     Target,
     _perceived,
+    _pixels,
     differs,
     position_color,
     side_color,
@@ -86,6 +87,18 @@ class ColorTest(unittest.TestCase):
                     {"layer1": {"left": {"0": None}}}):
             self.assertIsNone(side_color(bad, ("left",)), bad)
         self.assertEqual(side_color(frame(left=(999, -5, 0)), ("left",)), (255, 0, 0))
+
+    def test_a_hostile_tv_cannot_crash_or_hold_up_home_assistant(self):
+        huge = 10**400
+        for bad in (
+            {"layer1": {"left": {"0": {"r": huge, "g": 0, "b": 0}}}},
+            {"layer1": {"left": {"9" * 400: {"r": 1, "g": 2, "b": 3}}}},
+            {"layer1": {"left": {"9" * 9999: {"r": 1, "g": 2, "b": 3}}}},
+        ):
+            self.assertIsNone(side_color(bad, ("left",)))
+        side = {str(i): {"r": 9, "g": 9, "b": 9} for i in range(50000)}
+        frame = {f"layer{i}": {"left": side} for i in range(50)}
+        self.assertLessEqual(len(_pixels(frame)), 8 * 200)
 
     def test_position_picks_the_nearest_part_of_the_edge(self):
         # Pixels run clockwise: left upwards, top to the right, right downwards
@@ -263,6 +276,25 @@ class FollowerTest(unittest.TestCase):
 
 
 class LoopTest(unittest.IsolatedAsyncioTestCase):
+    async def test_errors_are_logged_once_and_without_the_tvs_answer(self):
+        read = AsyncMock(side_effect=OSError("http://10.0.0.9 said: private"))
+        follower = AmbilightFollower(
+            read, lambda *a: None, lambda *a: None, lambda: [_device()], "fast"
+        )
+        task = asyncio.create_task(follower.run())
+        with self.assertLogs("custom_components.fastcon.ambilight", "WARNING") as logs:
+            for _ in range(3):
+                follower.follow([_device()], "Ambilight", 127, light_on(9))
+                await asyncio.sleep(0.02)
+            read.side_effect, read.return_value = None, RED
+            follower.process = MagicMock(side_effect=RuntimeError)
+            for _ in range(3):
+                follower.follow([_device()], "Ambilight", 127, light_on(9))
+                await asyncio.sleep(0.02)
+        task.cancel()
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("10.0.0.9", "".join(logs.output))
+
     async def test_reads_nothing_until_a_light_follows_and_survives_errors(self):
         read = AsyncMock(side_effect=[OSError("gone"), RED, RED, RED, RED, RED, RED])
         sent = []
@@ -441,6 +473,7 @@ class RelayTest(unittest.TestCase):
         hub._sent_payloads.append(payload)
         own = bytes.fromhex(DID)[::-1].hex(":")
         for address, direction in (
+            ("6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "echo"),  # as macOS names devices
             (own, "received"), ("11:22:33:44:55:66", "received"), ("02:00:00:00:00:01", "echo"),
         ):
             info = type("Info", (), {})()
@@ -483,6 +516,16 @@ class PairingTest(unittest.TestCase):
         self._announce()
         self.assertEqual((self.hub.devices, self.bound), ({}, []))
 
+    def test_imitating_a_known_light_does_not_get_the_key(self):
+        self.hub.auto_bind = True
+        self.hub.devices[DID] = _device()
+        self._announce()
+        self.assertEqual(self.bound, [])
+        self.hub.async_scan()
+        self.hub._last_auto_bind.clear()
+        self._announce()
+        self.assertEqual(self.bound, [DID])
+
     def test_after_a_scan_lights_are_added(self):
         self.hub.auto_bind = True
         self.hub.async_scan()
@@ -499,16 +542,16 @@ class PairingTest(unittest.TestCase):
         self.hub._async_on_advertisement(info, None)
 
     def test_lights_that_send_from_their_own_address(self):
-        # As received from Dusktec TD3C001 downlights, with other device IDs
+        # Laid out like those of Dusktec TD3C001 downlights, with made-up IDs
         self.hub.async_scan()
-        self._receive("01:C3:B2:A1:70:E8", "4e0c7ac8e870a1b2c301a1a85e367bc4")
-        self._receive("02:C3:B2:A1:70:E8", "4e6e7f68e870a1b2c302a1a85e367bc4")
+        self._receive("01:C3:B2:A1:00:02", "4e367ac40200a1b2c301a1a85e367bc4")
+        self._receive("02:C3:B2:A1:00:02", "4e367fc40200a1b2c302a1a85e367bc4")
         self.assertEqual(
             [(d.did, d.mesh_address, d.device_type) for d in self.hub.devices.values()],
-            [("E870A1B2C301", 1, LIGHT_RGBW), ("E870A1B2C302", 4, LIGHT_RGBW)],
+            [("0200A1B2C301", 1, LIGHT_RGBW), ("0200A1B2C302", 4, LIGHT_RGBW)],
         )
         # The same message from somebody else's address doesn't count
-        self._receive("03:C3:B2:A1:70:E9", "4e8273a9e870a1b2c303a1a85e367bc4")
+        self._receive("03:C3:B2:A1:00:03", "4e3673c40200a1b2c303a1a85e367bc4")
         self.assertEqual(len(self.hub.devices), 2)
 
     def test_a_flood_of_made_up_lights_ends_at_the_address_range(self):
