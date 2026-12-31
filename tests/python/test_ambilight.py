@@ -165,6 +165,22 @@ class FollowerTest(unittest.TestCase):
         self.assertGreater(colors[OTHER_DID][1], colors[OTHER_DID][2])
         self.assertLess(self.sent[0][2], STREAM_DURATION)
 
+    def test_two_rows_of_lights_need_one_command_per_pair(self):
+        self.lights[:] = [_device(f"{i:012X}") for i in range(1, 9)]
+        for i, light in enumerate(self.lights):
+            light.position = ((-1, -0.35, 0.35, 1)[i % 4], 1)
+        self._follow(*self.lights, effect="Ambilight by position")
+        picture = frame(left=(255, 0, 0), top=(0, 255, 0), right=(0, 0, 255))
+        self.follower.process(picture, 0)
+        self.assertEqual(len(self.sent), 8)
+        self.sent.clear()
+        for i, light in enumerate(self.lights):
+            light.group = i % 4 + 1  # front and back light of a pair
+        self._follow(*self.lights, effect="Ambilight by position")
+        self.follower.process(picture, 1)
+        self.assertEqual([(t.group, len(t.dids)) for t, *_ in self.sent],
+                         [(1, 2), (2, 2), (3, 2), (4, 2)])
+
     def test_brightness_caps_the_level_and_black_dims_but_keeps_the_hue(self):
         self._follow(self.lights[0], level=60)
         self.follower.process(RED, 0)
