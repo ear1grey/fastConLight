@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Any
 
 from homeassistant.components.light import (
@@ -23,7 +25,11 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import FastconConfigEntry
 from .const import (
+    AMBILIGHT_REPORT_INTERVAL,
+    AMBILIGHT_REPORT_STEP,
+    ATTR_AMBILIGHT_COLOR,
     signal_all_lights,
+    signal_ambilight,
     signal_availability,
     signal_effects_changed,
     signal_groups_changed,
@@ -256,10 +262,13 @@ class FastconLight(_FastconLightBase):
     """A single BRMesh light."""
 
     _attr_name = None
+    _unrecorded_attributes = frozenset({ATTR_AMBILIGHT_COLOR})
 
     def __init__(self, hub: FastconHub, device: FastconDevice) -> None:
         super().__init__(hub, _color_modes(device.device_type))
         self._device = device
+        self._reported: tuple[int, int, int] | None = None
+        self._reported_at = -math.inf
         self._attr_unique_id = device.did
         self._attr_device_info = light_device_info(hub, device)
 
@@ -268,12 +277,43 @@ class FastconLight(_FastconLightBase):
         """Unavailable once the light's heartbeats stop (e.g. switched off at the wall)."""
         return self._hub.is_available(self._device.did)
 
+    @property
+    def _ambilight_color(self) -> tuple[int, int, int] | None:
+        return self._hub.ambilight.color(self._device.did) if self._hub.ambilight else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[int]] | None:
+        """The colour it shows while it follows the TV; its own stays as it was."""
+        # Read on every write, whatever it was for, so this is what was reported
+        self._reported = color = self._ambilight_color
+        return None if color is None else {ATTR_AMBILIGHT_COLOR: list(color)}
+
+    @callback
+    def _async_report_ambilight(self) -> None:
+        """Report the colour from the TV: not every step, but the end of it at once."""
+        color, last, now = self._ambilight_color, self._reported, time.monotonic()
+        if color is None or last is None:
+            if color == last:
+                return
+        elif (
+            now - self._reported_at < AMBILIGHT_REPORT_INTERVAL
+            or max(abs(a - b) for a, b in zip(color, last)) < AMBILIGHT_REPORT_STEP
+        ):
+            return
+        self._reported_at = now
+        self.async_write_ha_state()
+
     async def async_added_to_hass(self) -> None:
         """Also follow availability changes and commands to all lights."""
         await super().async_added_to_hass()
         if self._attr_is_on and self._attr_effect in AMBILIGHT_EFFECTS:
             self._follow_ambilight(restored=True)
         entry_id = self._hub.entry.entry_id
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, signal_ambilight(entry_id), self._async_report_ambilight
+            )
+        )
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, signal_availability(entry_id), self.async_write_ha_state

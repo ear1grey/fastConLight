@@ -65,6 +65,7 @@ from .const import (
     group_device_id,
     group_device_name,
     signal_effects_changed,
+    signal_ambilight,
     signal_availability,
     signal_device_updated,
     signal_groups_changed,
@@ -273,6 +274,7 @@ class FastconHub:
                 lambda: [d for d in self.devices.values() if is_light(d.device_type)],
                 config.get(CONF_AMBILIGHT_RESPONSE, DEFAULT_RESPONSE),
                 self._async_streams_sent,
+                lambda: async_dispatcher_send(self.hass, signal_ambilight(entry.entry_id)),
             )
 
     async def async_setup(self) -> None:

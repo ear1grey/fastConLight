@@ -74,6 +74,14 @@ REPORTED_ADDRESS_WINDOW = 900  # seconds
 AVAILABILITY_CHECK_INTERVAL = 30  # seconds
 
 
+# The colour a light shows while it follows the TV. Reported at most this often
+# in seconds, and only once a channel (0-255) moved this far, as every report is
+# a state change of each light
+ATTR_AMBILIGHT_COLOR = "ambilight_color"
+AMBILIGHT_REPORT_INTERVAL = 1.0
+AMBILIGHT_REPORT_STEP = 6
+
+
 def signal_availability(entry_id: str) -> str:
     """Dispatcher signal sent when a device's availability changes."""
     return f"{DOMAIN}_availability_{entry_id}"
@@ -106,6 +114,11 @@ DEFAULT_EFFECTS = [
     {"name": "Halloween", "mode": "fade", "speed": 50, "colors": ["green", "white"]},
     {"name": "Valentines day", "mode": "fade", "speed": 50, "colors": ["red", "white"]},
 ]
+
+
+def signal_ambilight(entry_id: str) -> str:
+    """Dispatcher signal sent when following lights may show another colour."""
+    return f"{DOMAIN}_ambilight_{entry_id}"
 
 
 def signal_effects_changed(entry_id: str) -> str:

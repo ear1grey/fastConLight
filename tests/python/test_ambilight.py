@@ -448,6 +448,75 @@ class HubTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.output), 1)
 
 
+class ReportTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.hub = _hub()
+        self.hub.devices = {DID: _device(DID), OTHER_DID: _device(OTHER_DID)}
+        self.follower = self.hub.ambilight = AmbilightFollower(
+            AsyncMock(), MagicMock(), MagicMock(), lambda: self.hub.devices.values(), "fast"
+        )
+        self.light = FastconLight(self.hub, self.hub.devices[DID])
+        self.writes = []
+        # As Home Assistant does: every write reads the attributes
+        self.light.async_write_ha_state = lambda: self.writes.append(
+            self.light.extra_state_attributes
+        )
+
+    def show(self, picture, now, clock):
+        self.follower.process(picture, now)
+        with patch("custom_components.fastcon.light.time.monotonic", return_value=clock):
+            self.light._async_report_ambilight()
+
+    def test_colour_includes_the_brightness(self):
+        self.follower.follow([self.hub.devices[DID]], "Ambilight", 127, b"")
+        self.assertIsNone(self.follower.color(DID))
+        self.follower.process(RED, 0.0)
+        self.assertEqual(self.follower.color(DID), (255, 0, 0))
+        self.assertIsNone(self.follower.color(OTHER_DID))
+        self.follower.follow([self.hub.devices[DID]], "Ambilight", 64, b"")
+        self.assertEqual(self.follower.color(DID), (129, 0, 0))
+        self.follower.process(BLACK, 1.0)
+        r, g, b = self.follower.color(DID)
+        self.assertTrue(0 < r < 15 and g == b == 0, "dimmed, in the last hue")
+
+    def test_reported_when_it_changes_and_not_too_often(self):
+        green = frame(left=(0, 255, 0))
+        self.follower.follow([self.hub.devices[DID]], "Ambilight", 127, b"")
+        self.show(RED, 0.0, 100.0)
+        self.show(green, 0.3, 100.3)
+        self.assertEqual(self.writes, [{"ambilight_color": [255, 0, 0]}])
+        self.show(green, 1.1, 101.1)
+        self.show(green, 2.2, 102.2)
+        self.assertEqual(self.writes[1:], [{"ambilight_color": [0, 255, 0]}])
+        # The end of it doesn't wait
+        self.show(None, 2.3 + LOST_AFTER, 102.3)
+        self.show(None, 3.3 + LOST_AFTER, 103.3)
+        self.assertEqual(self.writes[2:], [None])
+
+    def test_reported_again_after_another_command_in_between(self):
+        self.follower.follow([self.hub.devices[DID]], "Ambilight", 127, b"")
+        self.show(RED, 0.0, 100.0)
+        self.follower.release([DID])
+        self.light.async_write_ha_state()
+        self.follower.follow([self.hub.devices[DID]], "Ambilight", 127, b"")
+        self.show(RED, 0.5, 100.5)
+        self.assertEqual(
+            self.writes,
+            [{"ambilight_color": [255, 0, 0]}, None, {"ambilight_color": [255, 0, 0]}],
+        )
+
+    async def test_loop_tells_after_every_picture(self):
+        told = asyncio.Event()
+        follower = AmbilightFollower(
+            AsyncMock(return_value=RED), MagicMock(), MagicMock(), lambda: [_device()], shown=told.set
+        )
+        follower.follow([_device()], "Ambilight", 127, b"")
+        task = asyncio.create_task(follower.run())
+        await asyncio.wait_for(told.wait(), 2)
+        task.cancel()
+        self.assertEqual(follower.color(DID), (255, 0, 0))
+
+
 class StopAdvertisingTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_lost_reply_is_asked_for_again(self):
         gone = MgmtStatusError(MGMT_OP_REMOVE_ADVERTISING, 0x0D)

@@ -282,7 +282,10 @@ class AmbilightFollower:
         lights: Callable[[], Iterable[Device]],
         response: str = DEFAULT_RESPONSE,
         sent: Callable[[], Awaitable[None]] | None = None,
+        shown: Callable[[], None] | None = None,
     ) -> None:
+        # Told after every picture, and when there is none any more
+        self._shown = shown
         # Waits until all updates were on air
         self._wait_sent = sent
         self._read = read
@@ -328,6 +331,19 @@ class AmbilightFollower:
         """Whether a light follows the TV."""
         return did in self._followed
 
+    def color(self, did: str) -> tuple[int, int, int] | None:
+        """What a following light shows, its brightness included (0-255).
+
+        None if it doesn't follow or the TV shows nothing.
+        """
+        if (followed := self._followed.get(did)) is None:
+            return None
+        if (color := self._smoothed.get(followed.view)) is None:
+            return None
+        hue = self._hue.get(followed.view) or (255.0, 255.0, 255.0)
+        level = max(MIN_LEVEL, min(followed.level, followed.level * max(color) / 255))
+        return tuple(round(c / max(hue) * level / 127 * 255) for c in hue)
+
     def status(self) -> dict:
         """For the diagnostics download."""
         return {
@@ -352,6 +368,8 @@ class AmbilightFollower:
             shown = False
             try:
                 shown = self.process(await self._async_frame(), time.monotonic())
+                if self._shown is not None:
+                    self._shown()
             except Exception:  # noqa: BLE001 - one bad frame must not end following
                 # Once, as it may happen with every frame
                 if not self._broken:
