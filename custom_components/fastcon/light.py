@@ -190,8 +190,13 @@ class _FastconLightBase(LightEntity, RestoreEntity):
             or ATTR_RGB_COLOR in kwargs
             or kwargs.get(ATTR_EFFECT) == EFFECT_OFF
         ):
-            level = 127 if self._attr_color_mode == ColorMode.ONOFF else None
-            self._send(light_on(level or _level(self._attr_brightness or 255)))
+            if self._attr_color_mode == ColorMode.WHITE and self._attr_effect is None:
+                # The white channel of some lights (Dusktec TD3C001) ignores the
+                # brightness of the short command
+                self._send(self._on_command())
+            else:
+                level = 127 if self._attr_color_mode == ColorMode.ONOFF else None
+                self._send(light_on(level or _level(self._attr_brightness or 255)))
             self._attr_is_on = True
             self.async_write_ha_state()
             return

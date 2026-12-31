@@ -52,6 +52,8 @@ STREAM_DURATION = 0.15
 # that a round of all of them takes about STREAM_ROUND
 MIN_STREAM_DURATION = 0.1
 STREAM_ROUND = 0.4
+# The one update that brings lights on together
+JOIN_DURATION = 0.3
 SETTLE_AFTER = 0.8
 SETTLE_DURATION = 0.6
 REFRESH_INTERVAL = 15.0
@@ -171,6 +173,16 @@ def smooth(old: Color | None, new: Color, elapsed: float, constant: float) -> Co
     return tuple(o + (n - o) * share for o, n in zip(old, new))
 
 
+def _light_command(color: Color, hue: Color | None, level: int) -> bytes:
+    """A light's command: as bright as `color`, with the hue of `hue` (None: white)."""
+    if not hue or not (value := max(hue)):
+        hue, value = (255.0, 255.0, 255.0), 255.0
+    return light_rgb(
+        *(round(c * 255 / value) for c in hue),
+        max(MIN_LEVEL, min(level, round(level * max(color) / 255))),
+    )
+
+
 def differs(command: bytes, last: bytes) -> bool:
     """Whether a colour command is visibly different from the last one."""
     if len(command) != len(last):
@@ -187,6 +199,7 @@ class _Followed:
     level: int  # brightest it may get, 5-127
     fallback: bytes  # command for its own colour, while the TV shows nothing
     fallback_sent: bool = False
+    joining: bool = False  # hasn't had an update yet
 
     @property
     def view(self) -> View:
@@ -247,7 +260,10 @@ class AmbilightFollower:
     ) -> None:
         """Let lights follow; `restored` ones keep what they show until the TV is on."""
         for device in devices:
-            self._followed[device.did] = _Followed(device, effect, level, fallback, restored)
+            joining = not restored and device.did not in self._followed
+            self._followed[device.did] = _Followed(
+                device, effect, level, fallback, restored, joining
+            )
         self._sent.clear()
         self._changed.set()
 
@@ -334,10 +350,25 @@ class AmbilightFollower:
             followed.fallback_sent = False
         targets = self._targets(lambda f: (f.view, f.level))
         self._sent = {t: s for t, s in self._sent.items() if t in targets}
+        self._join(frame, len(targets))
         duration = max(MIN_STREAM_DURATION, min(STREAM_DURATION, STREAM_ROUND / len(targets)))
         for target, (view, level) in targets.items():
             self._update(target, self._command(view, level), now, duration)
         return True
+
+    def _join(self, frame: dict, commands: int) -> None:
+        """Bring lights that start following on together.
+
+        If they need several commands they would come on one after the other, so
+        the whole picture's colour goes to all of them first.
+        """
+        joining = {did for did, f in self._followed.items() if f.joining}
+        for did in joining:
+            self._followed[did].joining = False
+        if len(joining) < 2 or commands < 2 or (color := side_color(frame, SIDES)) is None:
+            return
+        for target, level in self._targets(lambda f: f.level, joining).items():
+            self._send(target, _light_command(color, color, level), JOIN_DURATION)
 
     def _fall_back(self) -> None:
         """Give lights their own colour while the TV shows nothing."""
@@ -353,14 +384,10 @@ class AmbilightFollower:
 
     def _command(self, view: View, level: int) -> bytes:
         color = self._smoothed[view]
-        value = max(color)
-        if value >= BLACK:
-            self._hue[view] = tuple(c * 255 / value for c in color)
         # In black scenes the light dims but keeps its hue instead of going off
-        r, g, b = self._hue.get(view, (255.0, 255.0, 255.0))
-        return light_rgb(
-            round(r), round(g), round(b), max(MIN_LEVEL, min(level, round(level * value / 255)))
-        )
+        if max(color) >= BLACK:
+            self._hue[view] = color
+        return _light_command(color, self._hue.get(view), level)
 
     def _update(self, target: Target, command: bytes, now: float, duration: float) -> None:
         last = self._sent.get(target)

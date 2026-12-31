@@ -12,6 +12,7 @@ from test_hub import DID, OTHER_DID, _device, _hub
 
 from custom_components.fastcon import hub as hub_module
 from custom_components.fastcon.ambilight import (
+    JOIN_DURATION,
     LOST_AFTER,
     REFRESH_INTERVAL,
     SETTLE_AFTER,
@@ -164,6 +165,7 @@ class FollowerTest(unittest.TestCase):
             light.group = 1
         self._follow(*self.lights, effect="Ambilight by position")
         self.follower.process(frame(left=(255, 0, 0), right=(0, 0, 255)), 0)
+        self.assertEqual(self.sent.pop(0)[2], JOIN_DURATION)
         colors = {tuple(t.dids)[0]: c for t, c, _ in self.sent}
         self.assertEqual(len(colors), 3)
         self.assertGreater(colors[DID][2], colors[DID][1])  # red over blue
@@ -177,7 +179,8 @@ class FollowerTest(unittest.TestCase):
         self._follow(*self.lights, effect="Ambilight by position")
         picture = frame(left=(255, 0, 0), top=(0, 255, 0), right=(0, 0, 255))
         self.follower.process(picture, 0)
-        self.assertEqual(len(self.sent), 8)
+        self.assertEqual([d for *_, d in self.sent].count(JOIN_DURATION), 1)
+        self.assertEqual(len(self.sent), 1 + 8)
         self.sent.clear()
         for i, light in enumerate(self.lights):
             light.group = i % 4 + 1  # front and back light of a pair
@@ -185,6 +188,26 @@ class FollowerTest(unittest.TestCase):
         self.follower.process(picture, 1)
         self.assertEqual([(t.group, len(t.dids)) for t, *_ in self.sent],
                          [(1, 2), (2, 2), (3, 2), (4, 2)])
+
+    def test_lights_come_on_together_and_only_then_take_their_own_colours(self):
+        self._follow(self.lights[0], effect="Ambilight left")
+        self._follow(*self.lights[1:], effect="Ambilight right")
+        picture = frame(left=(255, 0, 0), right=(255, 0, 0))
+        self.follower.process(picture, 0)
+        everyone = frozenset(light.did for light in self.lights)
+        self.assertEqual(
+            self.sent[0], (Target(everyone, 0), light_rgb(255, 0, 0, 127), JOIN_DURATION)
+        )
+        self.assertEqual(len(self.sent), 4)
+        # Not again for a new brightness, but for lights that were off since
+        self.sent.clear()
+        self._follow(*self.lights[1:], effect="Ambilight right", level=60)
+        self.follower.process(picture, 1)
+        self.assertNotIn(JOIN_DURATION, [d for *_, d in self.sent])
+        self.follower.release(everyone)
+        self._follow(*self.lights, effect="Ambilight by position", restored=True)
+        self.follower.process(picture, 2)
+        self.assertNotIn(JOIN_DURATION, [d for *_, d in self.sent])
 
     def test_brightness_caps_the_level_and_black_dims_but_keeps_the_hue(self):
         self._follow(self.lights[0], level=60)
