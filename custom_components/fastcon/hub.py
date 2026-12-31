@@ -24,7 +24,13 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .advertiser import Advertiser
-from .ambilight import AMBILIGHT_EFFECTS, DEFAULT_RESPONSE, AmbilightFollower, Target
+from .ambilight import (
+    AMBILIGHT_EFFECTS,
+    DEFAULT_RESPONSE,
+    JOIN_DURATION,
+    AmbilightFollower,
+    Target,
+)
 from .const import (
     ADVERTISE_SLOT,
     AUTO_BIND_COOLDOWN,
@@ -53,6 +59,7 @@ from .const import (
     REPORTED_ADDRESS_WINDOW,
     SCAN_ADOPT_WINDOW,
     STREAM_INTERVAL,
+    STREAM_SLOT,
     DEFAULT_EFFECTS,
     UNAVAILABLE_AFTER,
     group_device_id,
@@ -98,6 +105,8 @@ LIGHT_BROADCAST_ADDRESS = "11:22:33:44:55:66"
 STORAGE_VERSION = 1
 # A command counts as fully sent once it is this close to its duration (seconds)
 AIR_TIME_TOLERANCE = 0.05
+# The shortest an ESP32 transmitter keeps a packet on air (see components/brmesh_tx)
+TRANSMITTER_MIN_DURATION = 0.1
 
 
 def _send_lock(hass: HomeAssistant) -> asyncio.Lock:
@@ -249,6 +258,7 @@ class FastconHub:
         self._last_was_stream = False
         self._stream_aired: dict[str, float] = {}
         self._stream_failing = False
+        self._stream_done = asyncio.Event()
         self._full_logged = False
         # Changed since setup; written once more on unload
         self._save_pending = False
@@ -261,6 +271,7 @@ class FastconHub:
                 self._async_send_target,
                 lambda: [d for d in self.devices.values() if is_light(d.device_type)],
                 config.get(CONF_AMBILIGHT_RESPONSE, DEFAULT_RESPONSE),
+                self._async_streams_sent,
             )
 
     async def async_setup(self) -> None:
@@ -855,6 +866,8 @@ class FastconHub:
     @callback
     def _async_stream(self, target: Target, command: bytes, duration: float) -> None:
         """Queue a quick colour update, replacing the target's last one."""
+        if self.transmitters:
+            duration = max(duration, TRANSMITTER_MIN_DURATION)
         for key, build, dids in self._target_builds(target, command):
             self._queue(
                 f"light:stream:{key}",
@@ -863,6 +876,20 @@ class FastconHub:
                 targets=dids,
                 stream=duration,
             )
+
+    async def _async_streams_sent(self) -> None:
+        """Wait until the quick colour updates were on air, at most a second.
+
+        Longer ones, for lights whose colour stands still, don't count.
+        """
+        with suppress(TimeoutError):
+            async with asyncio.timeout(1):
+                while any(
+                    c.stream is not None and c.stream <= JOIN_DURATION
+                    for c in self._pending.values()
+                ):
+                    self._stream_done.clear()
+                    await self._stream_done.wait()
 
     @callback
     def _async_send_target(self, target: Target, command: bytes) -> None:
@@ -1270,6 +1297,8 @@ class FastconHub:
     def _drop(self, key: str) -> None:
         """Forget a command, logging it if it already went on air."""
         command = self._pending.pop(key, None)
+        if command is not None and command.stream is not None:
+            self._stream_done.set()
         if command is None or command.payload is None:
             return
         if command.stream is None:
@@ -1415,7 +1444,7 @@ class FastconHub:
             _LOGGER.debug("Sending %s: %s", command.key, command.payload.hex())
         take_turns = take_turns or len(self._hubs()) > 1
         remaining = max(self._air_time(command) - command.aired, 0)
-        duration = min(ADVERTISE_SLOT, remaining) if take_turns else remaining
+        duration = min(self._slot(command), remaining) if take_turns else remaining
         async with _send_lock(self.hass):
             start = time.monotonic()
             broadcast = asyncio.create_task(self._async_broadcast(command, duration))
@@ -1423,7 +1452,7 @@ class FastconHub:
                 if take_turns:
                     await broadcast
                 else:
-                    await self._async_wait_for_new_command(broadcast, start)
+                    await self._async_wait_for_new_command(broadcast, start, self._slot(command))
             finally:
                 if not broadcast.done():
                     broadcast.cancel()
@@ -1431,14 +1460,21 @@ class FastconHub:
                         await broadcast
                 command.aired += time.monotonic() - start
 
-    async def _async_wait_for_new_command(self, broadcast: asyncio.Task, start: float) -> None:
+    @staticmethod
+    def _slot(command: _Command) -> float:
+        """Seconds a command keeps the air to itself while others wait."""
+        return ADVERTISE_SLOT if command.stream is None else STREAM_SLOT
+
+    async def _async_wait_for_new_command(
+        self, broadcast: asyncio.Task, start: float, slot: float
+    ) -> None:
         """Wait until a broadcast ends, or a new command came and it had a slot."""
         self._wakeup.clear()
         wakeup = asyncio.create_task(self._wakeup.wait())
         try:
             await asyncio.wait({broadcast, wakeup}, return_when=asyncio.FIRST_COMPLETED)
             if not broadcast.done():
-                left = ADVERTISE_SLOT - (time.monotonic() - start)
+                left = slot - (time.monotonic() - start)
                 if left > 0:
                     await asyncio.wait({broadcast}, timeout=left)
         finally:

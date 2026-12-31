@@ -124,7 +124,7 @@
         },
         "data_description": {
           "ambilight_tv": "Leave empty to turn this off.",
-          "ambilight_response": "Calm fades slowly between scenes. Fast follows cuts and flashes at once."
+          "ambilight_response": "Fast follows cuts and flashes at once. Calm fades slowly between scenes. Gentle never jumps: it moves to a new colour in small steps, which suits Ambilight by position, where lights get their colours one after the other."
         }
       },
       "positions": {
@@ -219,7 +219,8 @@
       "options": {
         "fast": "Fast",
         "balanced": "Balanced",
-        "calm": "Calm"
+        "calm": "Calm",
+        "gentle": "Gentle (small steps, no jumps)"
       }
     }
   }

@@ -31,7 +31,8 @@ ADVERTISE_SLOT = 0.3  # seconds
 # allows down to 20 ms; more packets give weak lights more chances.
 DEFAULT_ADVERTISE_INTERVAL = 100  # ms
 # Ambilight updates are on air for a moment only, so they are sent faster
-STREAM_INTERVAL = 30  # ms
+STREAM_INTERVAL = 20  # ms
+STREAM_SLOT = 0.1  # seconds; their ADVERTISE_SLOT
 # Send scan requests with the forward bit so lights relay them to lights
 # out of the adapter's range. Untested, off by default.
 DEFAULT_RELAY_SCAN = False

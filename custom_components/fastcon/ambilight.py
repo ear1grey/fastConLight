@@ -35,9 +35,19 @@ AMBILIGHT_EFFECTS: dict[str, tuple[str, ...]] = {
 POSITION_EFFECT = "Ambilight by position"
 # How far around a light's position the picture counts; the screen is 2 x 2
 POSITION_SPREAD = 0.45
-# Response setting -> time constant of the smoothing in seconds
-RESPONSES = {"fast": 0.0, "balanced": 0.35, "calm": 1.2}
+# Response setting -> time constant of the smoothing in seconds, and the most a
+# colour may move per second as a share of the way from black to full. Lights
+# get their updates one after the other, so with several colours a jump shows as
+# a ripple through the room; "gentle" only moves in steps too small to notice.
+RESPONSES = {
+    "fast": (0.0, math.inf),
+    "balanced": (0.35, math.inf),
+    "calm": (1.2, math.inf),
+    "gentle": (0.5, 0.3),
+}
 DEFAULT_RESPONSE = "balanced"
+MAX_ELAPSED = 0.27  # a late frame doesn't allow a bigger step than this many seconds
+GAMMA = 2.2  # equal steps should look equal, also in the dark
 
 POLL_INTERVAL = 0.25  # seconds between reads while the TV shows a picture
 IDLE_INTERVAL = 5.0  # the same while it doesn't
@@ -50,8 +60,8 @@ LOST_AFTER = 5.0
 STREAM_DURATION = 0.15
 # With several colours at once each gets less, down to MIN_STREAM_DURATION, so
 # that a round of all of them takes about STREAM_ROUND
-MIN_STREAM_DURATION = 0.1
-STREAM_ROUND = 0.4
+MIN_STREAM_DURATION = 0.06
+STREAM_ROUND = 0.25
 # The one update that brings lights on together
 JOIN_DURATION = 0.3
 SETTLE_AFTER = 0.8
@@ -63,7 +73,7 @@ MIN_LEVEL = 5
 BLACK = 14
 # Smaller changes than these aren't visible and aren't sent
 COLOR_STEP = 6
-LEVEL_STEP = 3
+LEVEL_STEP = 0.04  # of the last level
 
 type Color = tuple[float, float, float]
 # Left to right and bottom to top, both -1 to 1
@@ -165,12 +175,42 @@ def _mix(weighted: list[tuple[float, Color]]) -> Color | None:
     return mean[0] * scale, mean[1] * scale, mean[2] * scale
 
 
-def smooth(old: Color | None, new: Color, elapsed: float, constant: float) -> Color:
-    """Exponential smoothing, independent of how often frames arrive."""
-    if old is None or constant <= 0:
+def smooth(
+    old: Color | None, new: Color, elapsed: float, constant: float, speed: float = math.inf
+) -> Color:
+    """Exponential smoothing, independent of how often frames arrive.
+
+    With a `speed` no channel moves faster than that. The limit works on the
+    light that comes out, as it is perceived, and slows all channels alike, so
+    the hue goes straight from one to the other.
+    """
+    if old is None:
         return new
-    share = 1 - math.exp(-elapsed / constant)
-    return tuple(o + (n - o) * share for o, n in zip(old, new))
+    if math.isinf(speed):
+        share = 1 - math.exp(-elapsed / constant) if constant > 0 else 1.0
+        return tuple(o + (n - o) * share for o, n in zip(old, new))
+    elapsed = min(elapsed, MAX_ELAPSED)
+    share = 1 - math.exp(-elapsed / constant) if constant > 0 else 1.0
+    start = _perceived(old)
+    way = [n - s for n, s in zip(_perceived(new), start)]
+    if (longest := max(abs(w) for w in way)) > 0:
+        share = min(share, speed * elapsed / longest)
+    if share >= 1:
+        return new
+    light = [max(0.0, s + w * share) ** GAMMA for s, w in zip(start, way)]
+    if not (brightest := max(light)):
+        return 0.0, 0.0, 0.0
+    return tuple(255 * sum(light) * c / brightest for c in light)
+
+
+def _perceived(color: Color) -> list[float]:
+    """How bright each channel looks, 0-1.
+
+    The lights share their output between the channels: `light_rgb` scales them
+    to a fixed sum, and the level (the brightest channel) sets the total.
+    """
+    total = sum(color)
+    return [(max(color) * c / total / 255) ** (1 / GAMMA) if total else 0.0 for c in color]
 
 
 def _light_command(color: Color, hue: Color | None, level: int) -> bytes:
@@ -187,7 +227,8 @@ def differs(command: bytes, last: bytes) -> bool:
     """Whether a colour command is visibly different from the last one."""
     if len(command) != len(last):
         return True
-    return abs((command[0] & 0x7F) - (last[0] & 0x7F)) >= LEVEL_STEP or any(
+    level, last_level = command[0] & 0x7F, last[0] & 0x7F
+    return abs(level - last_level) >= max(1, LEVEL_STEP * last_level) or any(
         abs(a - b) >= COLOR_STEP for a, b in zip(command[1:4], last[1:4])
     )
 
@@ -234,12 +275,15 @@ class AmbilightFollower:
         send_once: Callable[[Target, bytes], None],
         lights: Callable[[], Iterable[Device]],
         response: str = DEFAULT_RESPONSE,
+        sent: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
+        # Waits until all updates were on air
+        self._wait_sent = sent
         self._read = read
         self._send = send
         self._send_once = send_once
         self._lights = lights
-        self._constant = RESPONSES.get(response, RESPONSES[DEFAULT_RESPONSE])
+        self._constant, self._speed = RESPONSES.get(response, RESPONSES[DEFAULT_RESPONSE])
         self._followed: dict[str, _Followed] = {}
         self._changed = asyncio.Event()
         self._smoothed: dict[View, Color] = {}
@@ -303,6 +347,10 @@ class AmbilightFollower:
                 shown = self.process(await self._async_frame(), time.monotonic())
             except Exception:  # noqa: BLE001 - one bad frame must not end following
                 _LOGGER.exception("Could not follow the Ambilight")
+            if shown and self._wait_sent is not None:
+                # The next step starts from what the lights really got, and they
+                # all get every step
+                await self._wait_sent()
             wait = POLL_INTERVAL - (time.monotonic() - started) if shown else IDLE_INTERVAL
             if self._last_frame is not None and not shown:
                 wait = 1.0  # a short dropout
@@ -342,7 +390,7 @@ class AmbilightFollower:
         self._last_frame = now
         self.frames += 1
         self._smoothed = {
-            view: smooth(self._smoothed.get(view), color, elapsed, self._constant)
+            view: smooth(self._smoothed.get(view), color, elapsed, self._constant, self._speed)
             for view, color in colors.items()
         }
         self._hue = {view: hue for view, hue in self._hue.items() if view in colors}

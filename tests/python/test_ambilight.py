@@ -15,11 +15,13 @@ from custom_components.fastcon.ambilight import (
     JOIN_DURATION,
     LOST_AFTER,
     REFRESH_INTERVAL,
+    RESPONSES,
     SETTLE_AFTER,
     SETTLE_DURATION,
     STREAM_DURATION,
     AmbilightFollower,
     Target,
+    _perceived,
     differs,
     position_color,
     side_color,
@@ -110,6 +112,21 @@ class ColorTest(unittest.TestCase):
         twice = smooth(smooth((0, 0, 0), (200, 0, 0), 0.25, 0.35), (200, 0, 0), 0.25, 0.35)
         self.assertAlmostEqual(once[0], twice[0])
         self.assertEqual(smooth((0, 0, 0), (200, 0, 0), 0.1, 0), (200, 0, 0))
+
+    def test_a_cut_becomes_small_steps_that_look_equal(self):
+        constant, speed = RESPONSES["gentle"]
+        color, steps = (0.0, 0.0, 0.0), []
+        for _ in range(40):
+            new = smooth(color, (255, 128, 0), 0.25, constant, speed)
+            steps.append(max(abs(n - c) for n, c in zip(_perceived(new), _perceived(color))))
+            color = new
+        self.assertLess(max(steps), 0.1)
+        self.assertAlmostEqual(steps[0], steps[5])
+        for got, wanted in zip(color, (255, 128, 0)):
+            self.assertAlmostEqual(got, wanted, delta=3)
+        # A late frame doesn't make up for it with a jump
+        late = smooth((0, 0, 0), (255, 255, 255), 30, constant, speed)
+        self.assertLess(max(_perceived(late)), 0.1)
 
     def test_invisible_changes_are_not_different(self):
         self.assertFalse(differs(light_rgb(200, 0, 55, 100), light_rgb(201, 0, 54, 101)))
@@ -370,7 +387,23 @@ class HubTest(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         self.assertEqual([r["action"] for r in self.hub.recent_broadcasts], ["light off"])
         self.assertIn(None, aired)
-        self.assertGreater(aired.count(30), 5)
+        self.assertGreater(aired.count(hub_module.STREAM_INTERVAL), 5)
+
+    async def test_the_next_step_waits_until_all_lights_had_the_last(self):
+        async def advertise(_manufacturer, _payload, duration, interval_ms=None):
+            await asyncio.sleep(duration)
+
+        self.hub._advertiser.advertise = advertise
+        await self.hub._async_streams_sent()  # nothing to wait for
+        task = asyncio.create_task(self.hub._async_send_loop())
+        for did in (DID, OTHER_DID):
+            self.hub._async_stream(Target(frozenset((did,))), light_on(9), 0.06)
+        await self.hub._async_streams_sent()
+        self.assertEqual(self._streams(), [])
+        self.hub._async_stream(Target(frozenset((DID,))), light_on(9), SETTLE_DURATION)
+        await self.hub._async_streams_sent()
+        self.assertEqual(len(self._streams()), 1)
+        task.cancel()
 
     async def test_failing_updates_are_logged_once(self):
         self.hub._advertiser.advertise = AsyncMock(side_effect=OSError("no adapter"))
