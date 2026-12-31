@@ -437,6 +437,19 @@ def parse_broadcast(payload: bytes) -> DiscoveredDevice | None:
     )
 
 
+def sent_by_light(address: str, payload: bytes) -> bool:
+    """Whether a discovery broadcast came from the light it describes.
+
+    Most lights send from 11:22:..., others (e.g. Dusktec TD3C001) from their
+    own address, which is their DID backwards.
+    """
+    address = address.upper()
+    if address.startswith("11:22:"):
+        return True
+    found = parse_broadcast(payload)
+    return found is not None and address == found.did[::-1].hex(":").upper()
+
+
 @dataclass(frozen=True)
 class Heartbeat:
     """Periodic broadcast from a bound device."""

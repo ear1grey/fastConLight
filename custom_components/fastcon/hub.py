@@ -82,6 +82,7 @@ from .protocol import (
     light_on,
     parse_broadcast,
     parse_heartbeat,
+    sent_by_light,
     unwrap_rf_frame,
 )
 
@@ -348,7 +349,7 @@ class FastconHub:
         if (beat := parse_heartbeat(payload, self.phone_key)) is not None:
             self._async_on_heartbeat(service_info.address, beat)
             return
-        if not service_info.address.upper().startswith(DEVICE_ADDRESS_PREFIX):
+        if not sent_by_light(service_info.address, payload):
             return
         if (found := parse_broadcast(payload)) is None:
             return

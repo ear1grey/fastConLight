@@ -45,14 +45,21 @@ from .const import (
     DEFAULT_ADVERTISE_INTERVAL,
     DEFAULT_PHONE_KEY,
     DEFAULT_RELAY_SCAN,
-    DEVICE_ADDRESS_PREFIX,
     DOMAIN,
     PHILIPS_TV_DOMAIN,
     group_device_id,
     TRANSMITTER_ACTION_SUFFIX,
 )
 from .hub import FastconDevice
-from .protocol import COLOR_LIGHT_TYPES, EFFECT_COLORS, MAX_LIGHT_ADDRESS, device_type_name, is_light
+from .protocol import (
+    COLOR_LIGHT_TYPES,
+    EFFECT_COLORS,
+    MANUFACTURER_ID,
+    MAX_LIGHT_ADDRESS,
+    device_type_name,
+    is_light,
+    sent_by_light,
+)
 
 CONF_GROUP_ID = "group_id"
 CONF_LIGHTS = "lights"
@@ -94,7 +101,8 @@ class FastconConfigFlow(ConfigFlow, domain=DOMAIN):
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
         """A BRMesh light was seen; offer to set up the first hub."""
-        if not discovery_info.address.upper().startswith(DEVICE_ADDRESS_PREFIX):
+        payload = discovery_info.manufacturer_data.get(MANUFACTURER_ID, b"")
+        if not sent_by_light(discovery_info.address, payload):
             return self.async_abort(reason="not_supported")
         # Further meshes are added by hand; a light's broadcast can't tell them apart.
         if self._async_current_entries():

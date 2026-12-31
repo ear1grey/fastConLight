@@ -398,6 +398,25 @@ class PairingTest(unittest.TestCase):
         self._announce(OTHER_DID)
         self.assertEqual(list(self.hub.devices), [DID])
 
+    def _receive(self, address: str, payload: str) -> None:
+        info = type("Info", (), {})()
+        info.manufacturer_data = {0xFFF0: bytes.fromhex(payload)}
+        info.address, info.rssi = address, -70
+        self.hub._async_on_advertisement(info, None)
+
+    def test_lights_that_send_from_their_own_address(self):
+        # Received from Dusktec TD3C001 downlights
+        self.hub.async_scan()
+        self._receive("01:C3:B2:A1:70:E8", "4e0c7ac8e870a1b2c301a1a85e367bc4")
+        self._receive("02:C3:B2:A1:70:E8", "4e6e7f68e870a1b2c302a1a85e367bc4")
+        self.assertEqual(
+            [(d.did, d.mesh_address, d.device_type) for d in self.hub.devices.values()],
+            [("E870A1B2C301", 1, LIGHT_RGBW), ("E870A1B2C302", 4, LIGHT_RGBW)],
+        )
+        # The same message from somebody else's address doesn't count
+        self._receive("03:C3:B2:A1:70:E9", "4e8273a9e870a1b2c303a1a85e367bc4")
+        self.assertEqual(len(self.hub.devices), 2)
+
     def test_a_flood_of_made_up_lights_ends_at_the_address_range(self):
         self.hub.async_scan()
         for i in range(400):

@@ -39,7 +39,8 @@ DEFAULT_RELAY_SCAN = False
 # Home Assistant names it esphome.<device>_send_brmesh.
 TRANSMITTER_ACTION_SUFFIX = "send_brmesh"
 
-# BRMesh lights broadcast from addresses starting with 11:22
+# Most BRMesh lights broadcast from addresses starting with 11:22; for the
+# others see protocol.sent_by_light
 DEVICE_ADDRESS_PREFIX = "11:22:"
 
 
